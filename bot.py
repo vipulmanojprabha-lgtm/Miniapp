@@ -1,3 +1,4 @@
+
 import os
 import re
 import asyncio
@@ -42,16 +43,15 @@ WORKER_INTERVAL = float(os.getenv("WORKER_INTERVAL", "3.0"))
 
 DEFAULT_LEAVE_MSG = (
     '<tg-emoji emoji-id="6240152061598504832">👑</tg-emoji> '
-    "<b>Bhai, aapne VIP Group leave kar diya hai!</b> "
-    '<tg-emoji emoji-id="6237566212113439399">🚨</tg-emoji>\n\n'
-    "Lagta hai <b>galti se</b> leave ho gaya hai—VIP group mein sirf "
-    "<b>SURESHOT</b> hi aa rahe hain "
-    '<tg-emoji emoji-id="6239780774560668275">🔥</tg-emoji>\n\n'
-    "Ek bhi signal miss mat karo! Turant wapas join karne ke liye neeche "
-    "<b>VIP CHANNEL</b> button par click karo "
-    '<tg-emoji emoji-id="6222198028854367391">👇</tg-emoji>'
+    "<b>Bhai, VIPUL X TRADER ᵛᶦᵖ Group leave kar diya hai kya?</b> "
+    '<tg-emoji emoji-id="6320806230247874333">🚨</tg-emoji>\n\n'
+    "Lagta hai <b>galti se</b> exit ho gaya hai—VIP group mein continuous "
+    "<b>SURESHOT</b> signals chal rahe hain "
+    '<tg-emoji emoji-id="6276028580551987901">🔥</tg-emoji>\n\n'
+    "Ek bhi chance miss mat karo! Wapas join karne ke liye neeche diye gaye "
+    "<b>VIP CHANNEL</b> link par click karo "
+    '<tg-emoji emoji-id="6251153689046684824">👇</tg-emoji>'
     '<tg-emoji emoji-id="6323399149249109357">💎</tg-emoji>'
-    '<tg-emoji emoji-id="6323267435487041753">🚀</tg-emoji>'
 )
 
 DEFAULT_VIP_LINK = "https://t.me/+nQIMjGjxR6gzNDJl"
@@ -282,7 +282,7 @@ def get_queue_counts():
     )
 
 
-def build_plain_or_clean_text(html_text: str, vip_link: str) -> str:
+def build_plain_or_clean_text(html_text: str, vip_link: str = "") -> str:
     clean = re.sub(r"<tg-emoji[^>]*>(.*?)</tg-emoji>", r"\1", html_text)
     clean = re.sub(r"<[^>]+>", "", clean)
     clean = (
@@ -291,9 +291,26 @@ def build_plain_or_clean_text(html_text: str, vip_link: str) -> str:
         .replace("&gt;", ">")
         .replace("&quot;", '"')
     )
-    if vip_link and vip_link not in clean:
-        clean = f"{clean}\n\nVIP Channel: {vip_link}"
     return clean.strip()
+
+
+async def resolve_personal_entity(client: TelegramClient, target_uid: int):
+    try:
+        return await client.get_input_entity(int(target_uid))
+    except Exception:
+        pass
+
+    user_row = get_left_user_by_id(int(target_uid))
+    uname = (user_row[2] if user_row and len(user_row) > 2 else "") or ""
+    uname = uname.strip()
+    if uname and uname != "No Username":
+        clean_uname = uname if uname.startswith("@") else f"@{uname}"
+        try:
+            return await client.get_input_entity(clean_uname)
+        except Exception:
+            pass
+
+    raise ValueError("Could not find the input entity for Peer")
 
 
 async def personal_sender_worker():
@@ -321,6 +338,10 @@ async def personal_sender_worker():
             getattr(me, "first_name", "User"),
             getattr(me, "id", "unknown"),
         )
+        try:
+            await client.get_dialogs(limit=100)
+        except Exception as e:
+            logger.warning("Could not prefetch dialogs: %s", e)
 
         while True:
             job = claim_next_pending_job()
@@ -333,7 +354,7 @@ async def personal_sender_worker():
             logger.info("Sending personal DM job_id=%s to user_id=%s (%s)", job_id, target_uid, target_name)
 
             try:
-                entity = await client.get_input_entity(int(target_uid))
+                entity = await resolve_personal_entity(client, int(target_uid))
                 await client.send_message(entity, final_text)
                 mark_job_result(job_id, int(target_uid), True, "")
                 logger.info("Personal DM sent successfully: job_id=%s -> user_id=%s", job_id, target_uid)
@@ -561,123 +582,4 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await send_left_users_list(query, context)
 
     elif data == "edit_msg":
-        context.user_data["awaiting"] = "leave_message"
-        await query.edit_message_text(
-            "✏️ <b>Customize Saved Leave Message</b>\n\n"
-            "Apna naya message bhejo (HTML &amp; <code>&lt;tg-emoji&gt;</code> supported hai).\n"
-            "Yehi message <b>Send Now</b> dabane par personal account se bheja jayega:",
-            parse_mode=ParseMode.HTML,
-            reply_markup=back_to_panel_keyboard(),
-        )
-
-    elif data == "edit_link":
-        context.user_data["awaiting"] = "vip_link"
-        await query.edit_message_text(
-            "🔗 <b>Update VIP Link</b>\n\n"
-            "Apna naya VIP channel/group link bhejo (<code>https://...</code>):",
-            parse_mode=ParseMode.HTML,
-            reply_markup=back_to_panel_keyboard(),
-        )
-
-    elif data == "preview_msg":
-        msg_text = get_setting("leave_message", DEFAULT_LEAVE_MSG)
-        vip_link = get_setting("vip_link", DEFAULT_VIP_LINK)
-        kb = InlineKeyboardMarkup([[InlineKeyboardButton("💎 VIP CHANNEL", url=vip_link)]])
-        await context.bot.send_message(
-            chat_id=query.message.chat_id,
-            text=msg_text,
-            parse_mode=ParseMode.HTML,
-            reply_markup=kb,
-        )
-
-    elif data.startswith("send_one:"):
-        try:
-            target_uid = int(data.split(":", 1)[1])
-        except ValueError:
-            return
-        row = get_left_user_by_id(target_uid)
-        target_name = row[1] if row and row[1] else str(target_uid)
-        enqueue_personal_message(target_uid, target_name)
-        await query.edit_message_text(
-            f"✅ <b>Send Now Queued!</b>\n\n"
-            f"👤 User: <b>{target_name}</b> (<code>{target_uid}</code>)\n"
-            f"📤 Message ab <b>tumhare personal account</b> worker se send ho raha hai.",
-            parse_mode=ParseMode.HTML,
-            reply_markup=back_to_panel_keyboard(),
-        )
-
-    elif data == "send_all_personal":
-        total = enqueue_all_left_users()
-        await query.edit_message_text(
-            f"🚀 <b>Send Now (All Left Users) Queued!</b>\n\n"
-            f"Total users queued: <b>{total}</b>\n"
-            f"📤 Saved message tumhare personal account worker se send ho raha hai.",
-            parse_mode=ParseMode.HTML,
-            reply_markup=back_to_panel_keyboard(),
-        )
-
-    elif data == "queue_stats":
-        pending_c, sent_c, failed_c = get_queue_counts()
-        await query.edit_message_text(
-            "📊 <b>Personal Account Queue Status</b>\n\n"
-            f"⏳ Pending: <b>{pending_c}</b>\n"
-            f"✅ Sent: <b>{sent_c}</b>\n"
-            f"❌ Failed: <b>{failed_c}</b>",
-            parse_mode=ParseMode.HTML,
-            reply_markup=back_to_panel_keyboard(),
-        )
-
-
-async def text_input_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not update.message or not update.effective_user:
-        return
-    if update.effective_user.id != OWNER_ID:
-        return
-
-    awaiting = context.user_data.get("awaiting")
-    if not awaiting:
-        return
-
-    text = update.message.text or ""
-    if awaiting == "leave_message":
-        set_setting("leave_message", text)
-        context.user_data.pop("awaiting", None)
-        await update.message.reply_text(
-            "✅ <b>Saved Leave Message Update Ho Gaya!</b>",
-            parse_mode=ParseMode.HTML,
-            reply_markup=main_panel_keyboard(),
-        )
-    elif awaiting == "vip_link":
-        clean_link = text.strip()
-        set_setting("vip_link", clean_link)
-        context.user_data.pop("awaiting", None)
-        await update.message.reply_text(
-            f"✅ <b>VIP Link Update Ho Gaya!</b>\n<code>{clean_link}</code>",
-            parse_mode=ParseMode.HTML,
-            reply_markup=main_panel_keyboard(),
-        )
-
-
-def main():
-    if not BOT_TOKEN:
-        raise ValueError("BOT_TOKEN environment variable missing hai!")
-
-    init_db()
-    Thread(target=run_flask, daemon=True).start()
-    start_personal_worker_thread()
-
-    app = ApplicationBuilder().token(BOT_TOKEN).build()
-    app.add_handler(CommandHandler("start", start_cmd))
-    app.add_handler(CommandHandler("leftpanel", left_panel_cmd))
-    app.add_handler(CommandHandler("setviplink", set_vip_link_cmd))
-    app.add_handler(CommandHandler("get_emoji_id", get_emoji_id_cmd))
-    app.add_handler(ChatMemberHandler(track_group_leave, ChatMemberHandler.CHAT_MEMBER))
-    app.add_handler(CallbackQueryHandler(callback_handler))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, text_input_handler))
-
-    logger.info("Bot is running...")
-    app.run_polling(allowed_updates=Update.ALL_TYPES)
-
-
-if __name__ == "__main__":
-    main()
+        context.user_data["AW 
